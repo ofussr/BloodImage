@@ -1,0 +1,120 @@
+namespace bloodimage
+
+/// Straight RGBA8 after orientation and display conversion. Zero width means failure.
+pub struct Decoded {
+    animated:bool=false
+    w:u64=0
+    h:u64=0
+    pages:u64=1
+    data:Vec<u8> = Vec.new()
+    ms:u64=0
+}
+
+pub shareable extern service Native {
+    fn available() -> u64 = "bv_available"
+    fn heic_info(src:[u8],mut values:[u64]) -> i32 = "bv_heic_info"
+    fn monitor(x:i32,y:i32) -> i32 = "bv_monitor"
+    fn wide(src:[u16],mut data:[u8],w:u64,h:u64,c:u64,icc:[u8]) -> i32 = "bv_wide"
+    fn tagged(mut data:[u8],w:u64,h:u64,icc:[u8]) -> i32 = "bv_tagged"
+    fn display(src:[u8],mut pixels:[u8],w:u64,h:u64) -> i32 = "bv_display"
+    fn gif_open(path:[u8]) -> u64 = "bv_gif_open"
+    fn gif_next(id:u64,mut dst:[u8]) -> u64 = "bv_gif_next"
+    fn gif_close(id:u64) = "bv_gif_close"
+    fn open(path: [u8], turns:i32,mut w:u64,mut h:u64) -> u64 = "bv_open"
+    fn raw_mode(path:[u8],turns:i32,mode:i32,mut w:u64,mut h:u64) -> u64 = "bv_open_mode"
+    fn take(token:u64,mut data:[u8]) = "bv_take"
+}
+
+pub fn fallback(path: str, turns:i32) -> Decoded needs { Native, std.sys.Clock } {
+    develop_photo(path,turns,0)
+}
+
+pub fn develop_photo(path:str,turns:i32,mode:i32) -> Decoded needs {Native,std.sys.Clock} {
+    let begin = std.sys.Clock.now()
+    let name = std.bytes.Bytes.with_capacity(path.len)
+    name.push_str(path)
+    let w = 0u64
+    let h = 0u64
+    let token = if mode==0 {Native.open(name.view_of(),turns,mut w,mut h)} else {Native.raw_mode(name.view_of(),turns,mode,mut w,mut h)}
+    if token!=0 && !valid(w,h) { let empty:Vec<u8> = Vec.new(); Native.take(token,mut empty.view_of_mut()); return Decoded {} }
+    if token==0 { return Decoded {} }
+    let data = Vec.zeroed_u8(w*h*4)
+    Native.take(token,mut data.view_of_mut())
+    Decoded { w:w,h:h,data:move data,ms:(std.sys.Clock.now()-begin)/1000000 }
+}
+
+pub fn candidate(path:str) -> Option<Decoded> needs { Native, std.sys.Clock, std.sys.Fs } {
+    let start=std.sys.Clock.now()
+    let source=primary(path) ?? return .None
+    let src=source.bytes.view_of()
+    let backend=route(src,source.kind)
+    if backend=="native" {return .None}
+    if backend=="tiff" {
+        if tiff_photo(src,start) is .Some(pic) {
+            pic.pages=directories(src).len()
+            return .Some(move pic)
+        }
+        return .None
+    }
+    if backend=="wide" {return wide_photo(src,[],1,start)}
+    let decoded = if backend=="dds" {dds(src)} else {decode(src)}
+    if decoded is .Some(pic) {
+        let pixels=move pic.pixels
+        let profile=webp_profile(src)
+        if profile.size>0 {
+            let icc=src[profile.at..profile.at+profile.size]
+            if Native.tagged(mut pixels.view_of_mut(),pic.w,pic.h,icc)==0 {return .None}
+        } else if Native.display(src,mut pixels.view_of_mut(),pic.w,pic.h)==0 {return .None}
+        let o=if source.kind=="JPEG" {metadata(src).orientation} else {1u64}
+        let output=finish_frame(pic.w,pic.h,move pixels,o,start) ?? return .None
+        output.animated=source.kind=="GIF"
+        return .Some(move output)
+    }
+    .None
+}
+
+pub fn open_image(path:str,turns:i32) -> Decoded needs { Native,std.sys.Clock,std.sys.Fs } {
+    if turns==0 {
+        if candidate(path) is .Some(photo) { return move photo }
+    }
+    let result=fallback(path,turns)
+    result.animated=result.w!=0 && extension_hint(path)=="GIF"
+    move result
+}
+
+pub fn tiff_photo(src:[u8],start:u64) -> Option<Decoded> needs { Native,std.sys.Clock } {
+    if tags(src) is .Some(meta) {
+        if meta.orientation<1 || meta.orientation>8 {return .None}
+        let icc=src[meta.profile..meta.profile+meta.length]
+        if meta.depth==16 {
+            return wide_photo(src,icc,meta.orientation,start)
+        } else if meta.depth==8 {
+            if decode(src) is .Some(pic) {
+                let pixels=move pic.pixels
+                if Native.tagged(mut pixels.view_of_mut(),pic.w,pic.h,icc)==0 {return .None}
+                return finish_frame(pic.w,pic.h,move pixels,meta.orientation,start)
+            }
+        }
+    }
+    .None
+}
+
+pub fn finish_frame(w:u64,h:u64,move pixels:Vec<u8>,o:u64,start:u64) -> Option<Decoded> needs {std.sys.Clock} {
+    let frame=oriented(Raster {w:w,h:h,pixels:move pixels},o)
+    .Some(Decoded {w:frame.w,h:frame.h,data:move frame.pixels,ms:(std.sys.Clock.now()-start)/1000000})
+}
+
+pub fn wide_photo(src:[u8],icc:[u8],orientation:u64,start:u64) -> Option<Decoded> needs { Native,std.sys.Clock } {
+    if wide(src) is .Some(pic) {
+        let pixels=Vec.zeroed_u8(pic.w*pic.h*4)
+        if Native.wide(pic.data.view_of(),mut pixels.view_of_mut(),pic.w,pic.h,pic.channels,icc)==0 {return .None}
+        return finish_frame(pic.w,pic.h,move pixels,orientation,start)
+    }
+    .None
+}
+
+
+test "failure result owns no pixels" {
+    let pic=Decoded {}
+    assert pic.w==0 && pic.h==0 && pic.data.len()==0
+}

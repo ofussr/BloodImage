@@ -1,0 +1,108 @@
+namespace bloodimage
+
+/// Enumerate main TIFF directories. SubIFDs are not independent pages.
+pub fn directories(b:[u8]) -> Vec<u64> {
+    let pages:Vec<u64> = Vec.new()
+    if b.len<8 || b[0]!=b[1] || (b[0]!=73 && b[0]!=77) {return move pages}
+    let le=b[0]==73
+    if word(b,2,le)!=42 {return move pages}
+    let pos=offset(b,4,le)
+    while pos!=0 {
+        if pos<8 || pos+2>b.len || pages.len()>=4096 {return Vec.new()}
+        for seen in pages {
+            if seen==pos {return Vec.new()}
+        }
+        let end=pos+2+12*word(b,pos,le)
+        if end+4>b.len {return Vec.new()}
+        pages.push(pos)
+        pos=offset(b,end,le)
+    }
+    move pages
+}
+
+/// Redirect only the header of a temporary copy, keeping absolute strip offsets.
+pub fn page(data:[u8],which:u64) -> Option<Vec<u8>> {
+    let ids=directories(data)
+    if which>=ids.len() {return .None}
+    let bytes=Vec.zeroed_u8(data.len)
+    bytes.copy_from_slice(0,data,0,data.len)
+    redirect(mut bytes,ids[which])
+    .Some(move bytes)
+}
+
+// Only modify the private in-memory read buffer after validating its IFD chain.
+fn redirect(mut bytes:Vec<u8>,id:u64) {
+    for i in 0u64..4u64 {
+        let k=if bytes[0]==73 {i} else {3-i}
+        bytes[4+k]=((id>>(8*i))&255).to_u8()
+    }
+}
+
+test "reject cyclic IFD chains" {
+    let bytes=Vec.zeroed_u8(14)
+    bytes[0]=73
+    bytes[1]=73
+    bytes[2]=42
+    bytes[4]=8
+    bytes[10]=8
+    assert directories(bytes.view_of()).len()==0
+}
+
+test "RGB16 compressed strip matrix" {
+    let samples:Vec<u16> = Vec.new()
+    for i in 0u64..18u64 { samples.push((i*3203).to_u16()) }
+    let src=image.Image16 {width:3,height:2,color:.Rgb,samples:move samples}
+    for order in [image.TiffByteOrder.Little,image.TiffByteOrder.Big] {
+        for layout in [image.TiffPlanar.Chunky,image.TiffPlanar.Planar] {
+            for cmp in [image.TiffCompression.Uncompressed,image.TiffCompression.PackBits,image.TiffCompression.Deflate] {
+                let b=image.tiff_encode_16(src,image.TiffEncodeOptions {byte_order:order,planar:layout,compression:cmp})?
+                if wide(b.view_of()) is .Some(decoded) {
+                    assert decoded.data==src.samples
+                } else {assert false}
+            }
+        }
+    }
+}
+
+/// Page indices are zero-based. Keep the directory count on subsequent pages.
+pub fn open_page(path:str,index:u64) -> Decoded needs {Native,std.sys.Clock,std.sys.Fs} {
+    if index==0 {return open_image(path,0)}
+    let start=std.sys.Clock.now()
+    let source=read_source(path) ?? return Decoded {}
+    if source.kind!="TIFF" {return Decoded {}}
+    let ids=directories(source.bytes.view_of())
+    if index>=ids.len() {return Decoded {}}
+    let bytes=source.bytes.into_vec()
+    redirect(mut bytes,ids[index])
+    let result=tiff_photo(bytes.view_of(),start) ?? return Decoded {}
+    result.pages=ids.len()
+    move result
+}
+
+test "select a second directory without mutating the first" {
+    let b=Vec.zeroed_u8(20)
+    b[0]=73
+    b[1]=73
+    b[2]=42
+    b[4]=8
+    b[10]=14
+    assert directories(b.view_of()).len()==2
+    if page(b.view_of(),1) is .Some(two) {
+        assert two[4]==14 && b[4]==8
+    } else {assert false}
+    assert page(b.view_of(),2) is .None
+}
+
+test "select big endian IFD and reject truncated second directory" {
+    let b=Vec.zeroed_u8(20)
+    b[0]=77
+    b[1]=77
+    b[3]=42
+    b[7]=8
+    b[13]=14
+    if page(b.view_of(),1) is .Some(two) {
+        assert two[7]==14 && two[4]==0 && b[7]==8
+    } else {assert false}
+    assert page(b.view_of()[0..19],1) is .None
+    assert directories(b.view_of()[0..19]).len()==0
+}

@@ -1,0 +1,73 @@
+namespace bloodimage
+
+/// A normal page, linear RGB, SilverFast infrared or a camera development mode.
+/// Camera flags are auto white balance (4) and bilinear demosaicing (8).
+@derive(Copy)
+pub struct Request {
+    page:u64=0
+    mode:u64=0
+}
+
+pub fn supported_request(r:Request) -> bool {
+    if r.mode==0 {return true}
+    r.page==0 && (r.mode==1 || r.mode==2 || r.mode==4 || r.mode==8 || r.mode==12)
+}
+
+pub fn load(path:str,r:Request) -> Decoded needs {Native,std.sys.Clock,std.sys.Fs} {
+    if !supported_request(r) {return Decoded {}}
+    if r.mode==0 {return open_page(path,r.page)}
+    if r.mode<=2 {return diagnostic(path,r.mode)}
+    if extension_hint(path)!="RAW" {return Decoded {}}
+    develop_photo(path,0,r.mode.to_i32())
+}
+
+test "camera flags, IR and page selection are mutually constrained" {
+    assert supported_request(Request {page:1})
+    assert supported_request(Request {mode:2})
+    assert supported_request(Request {mode:12})
+    assert !supported_request(Request {mode:3})
+    assert !supported_request(Request {page:1,mode:4})
+    assert !supported_request(Request {mode:16})
+}
+
+// Encode normalized linear samples with the sRGB curve for inspection only.
+// No camera matrix, automatic exposure, thumbnail ICC or white balance.
+fn diagnostic(path:str,mode:u64) -> Decoded needs {Native,std.sys.Clock,std.sys.Fs} {
+    let start=std.sys.Clock.now()
+    let (pic,orientation)=read_plane(path,mode) ?? return Decoded {}
+    let lut:Vec<u16> = Vec.with_capacity<u16>(65536)
+    for i in 0u64..65536u64 {
+        let x=i.to_f64()/65535.0
+        let y=if x<=0.0031308 {12.92*x} else {1.055*std.f64.pow(x,1.0/2.4)-0.055}
+        lut.push((y*65535.0+0.5).to_u16())
+    }
+    if pic.channels==1 {
+        let gray=Vec.zeroed_u8(pic.w*pic.h*4)
+        for i in 0..pic.data.len() {
+            let g=((lut[pic.data[i].to_u64()].to_u64()+128)/257).to_u8()
+            gray[4*i]=g
+            gray[4*i+1]=g
+            gray[4*i+2]=g
+            gray[4*i+3]=255
+        }
+        if Native.display([],mut gray.view_of_mut(),pic.w,pic.h)!=0 {
+            if finish_frame(pic.w,pic.h,move gray,orientation,start) is .Some(image) {return move image}
+        }
+        return Decoded {}
+    }
+    for i in 0..pic.data.len() {pic.data[i]=lut[pic.data[i].to_u64()]}
+    let pixels=Vec.zeroed_u8(pic.w*pic.h*4)
+    if Native.wide(pic.data.view_of(),mut pixels.view_of_mut(),pic.w,pic.h,3,[])!=0 {
+        if finish_frame(pic.w,pic.h,move pixels,orientation,start) is .Some(photo) {return move photo}
+    }
+    Decoded {}
+}
+
+// Bound the encoded file lifetime to extraction, before allocating display pixels.
+fn read_plane(path:str,mode:u64) -> Option<(Wide,u64)> needs {std.sys.Fs} {
+    let src=read_source(path) ?? return .None
+    let b=src.bytes.view_of()
+    let plane=if mode==2 {infrared(b)} else {linear_rgb(b)}
+    if plane is .Some(pic) {return .Some((move pic,metadata(b).orientation))}
+    .None
+}

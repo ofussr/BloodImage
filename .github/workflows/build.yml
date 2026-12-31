@@ -1,0 +1,71 @@
+name: Build BloodImage packages
+"on":
+  workflow_dispatch:
+    inputs:
+      source_ref:
+        description: Source tag or commit SHA (empty builds the selected branch)
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build ${{ matrix.platform }} ${{ matrix.cpu }}
+    runs-on: ubuntu-24.04
+    container: debian:13
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [linux, windows]
+        cpu: [x86-64, x86-64-v3]
+    defaults:
+      run:
+        shell: bash
+    env:
+      PLATFORM: ${{ matrix.platform }}
+      CPU: ${{ matrix.cpu }}
+      DEBIAN_FRONTEND: noninteractive
+    steps:
+      - name: Install build tools
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates curl git zip unzip zstd build-essential clang lld
+          if [[ $PLATFORM == windows ]]; then
+            apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64 binutils-mingw-w64-x86-64 wine64 xvfb xauth
+            echo 'WINE_TEST=/usr/lib/wine/wine64' >> "$GITHUB_ENV"
+            echo 'WINEDEBUG=-all' >> "$GITHUB_ENV"
+          else
+            apt-get install -y --no-install-recommends libexif-dev libjpeg62-turbo-dev libpng-dev libtiff-dev libheif-dev libgif-dev libraw-dev liblcms2-dev libxcb1-dev libxcb-randr0-dev
+          fi
+      - name: Check out BloodImage
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.source_ref || github.sha }}
+          persist-credentials: false
+      - name: Install verified Blood 0.0.28
+        run: bash ci/install-blood.sh
+      - name: Check source and build library
+        run: |
+          chmod +x native/link.sh
+          blood pkg fetch
+          blood check
+          blood test --engine vm
+          bash build-engine.sh "$PLATFORM" "$CPU"
+      - name: Pack and test extracted library
+        id: package
+        run: |
+          if [[ $PLATFORM == windows ]]; then
+            xvfb-run -a bash ci/package.sh "$PLATFORM" "$CPU"
+          else
+            bash ci/package.sh "$PLATFORM" "$CPU"
+          fi
+      - name: Upload library
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          path: ${{ steps.package.outputs.archive }}
+          archive: false
+          if-no-files-found: error
+          retention-days: 14

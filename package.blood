@@ -1,0 +1,6 @@
+Package {
+    name: "bloodimage"
+    version: "0.1.0-beta.7"
+    ffi: Ffi { symbols: ["bv_*"], linux: Link { libs: ["bloodimage"] }, windows: Link { libs: ["bloodimage"] } }
+    deps: [Dep { name: "image", source: .Blood }]
+}

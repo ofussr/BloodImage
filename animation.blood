@@ -1,0 +1,68 @@
+namespace bloodimage
+
+pub struct Animation {
+    bytes:Vec<u8>
+    reader:image.GifReader
+    repeats:u32=0
+}
+
+pub fn animation(move data:Vec<u8>) -> Option<Animation> {
+    let reader=image.gif_open(data.view_of(),image.Caps { max_pixels:75000000 }) ?? return .None
+    .Some(Animation {bytes:move data,reader:move reader})
+}
+
+/// Copy the canvas before color correction, preserving the source for disposal.
+pub fn advance(mut a:Animation,mut canvas:Vec<u8>) -> u64 {
+    let frame=image.gif_next(a.bytes.view_of(),mut a.reader) ?? return 0
+    if frame is .None {
+        if a.reader.loop_count() is .Some(limit) {
+            if limit>0 && a.repeats>=limit {return 0}
+            a.repeats+=1
+            a.reader=image.gif_open(a.bytes.view_of(),image.Caps {max_pixels:75000000}) ?? return 0
+            frame=image.gif_next(a.bytes.view_of(),mut a.reader) ?? return 0
+        }
+    }
+    if frame is .Some(step) {
+        let size=a.reader.frame().pixels.len()
+        if canvas.len()!=size {canvas.resize_u8(size,0)}
+        canvas.copy_from_slice(0,a.reader.frame().pixels.view_of(),0,size)
+        return if step.delay_ms>0 {step.delay_ms.to_u64()} else {100u64}
+    }
+    0
+}
+
+pub fn start_animation(path:str) -> Option<Animation> needs {std.sys.Fs} {
+    let data=std.sys.Fs.read_regular_bounded(path,268435456) ?? return .None
+    animation(data.into_vec())
+}
+
+pub fn next_frame(mut anim:Option<Animation>,mut rgba:Vec<u8>,w:u64,h:u64) -> u64 needs {Native} {
+    if anim.take() is .Some(reader) {
+        let delay=advance(mut reader,mut rgba)
+        if delay>0 && Native.display([],mut rgba.view_of_mut(),w,h)!=0 {
+            anim=.Some(move reader)
+            return delay
+        }
+    }
+    0
+}
+
+
+test "truncated GIF has no animation" {
+    let b=Vec.zeroed_u8(0)
+    b.push_str("GIF89a")
+    assert animation(move b) is .None
+}
+
+test "GIF playback resizes a caller-owned canvas and ends cleanly" {
+    let data:Vec<u8> = Vec.new()
+    for v in [71u8,73,70,56,57,97,1,0,1,0,128,0,0,0,0,0,255,255,255,44,0,0,0,0,1,0,1,0,0,2,2,68,1,0,59] {data.push(v)}
+    if animation(move data) is .Some(a) {
+        let canvas=Vec.zeroed_u8(64)
+        assert advance(mut a,mut canvas)==100
+        assert canvas.len()==4 && canvas[3]==255
+        canvas[0]=123
+        assert advance(mut a,mut canvas)==0
+        assert canvas[0]==123
+    } else {assert false}
+}

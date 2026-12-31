@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <title>BloodImage</title>
+  <defs>
+    <linearGradient id="ruby" x1=".25" y1=".05" x2=".8" y2="1">
+      <stop stop-color="#ff694f"/><stop offset=".52" stop-color="#f32b4f"/><stop offset="1" stop-color="#ac064a"/>
+    </linearGradient>
+    <clipPath id="drop"><path d="M256 33C233 33 93 202 93 310a163 163 0 0 0 326 0C419 202 279 33 256 33Z"/></clipPath>
+  </defs>
+  <g clip-path="url(#drop)">
+    <path fill="url(#ruby)" d="M90 30h332v446H90z"/>
+    <circle fill="#fff5df" cx="218" cy="207" r="29"/>
+    <path fill="#ffc7b5" d="m70 361 105-104q10-10 20 0l123 122H70Z"/>
+    <path fill="#fff" d="M65 381h79l158-157q12-12 24 0l118 118v150H65Z"/>
+    <path fill="#96043c" d="M80 342q84 78 187 16t175-21v151H80Z"/>
+    <path fill="url(#ruby)" d="M85 353q86 70 198 24t158-32v139H85Z"/>
+  </g>
+</svg>

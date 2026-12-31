@@ -1,0 +1,107 @@
+namespace bloodimage
+
+fn strip_value(b:[u8],entry:u64,i:u64,little:bool) -> Option<u64> {
+    if entry==0 || entry+12>b.len {return .None}
+    let kind=word(b,entry+2,little)
+    let n=offset(b,entry+4,little)
+    if i>=n || (kind!=3 && kind!=4) {return .None}
+    let bytes=if kind==3 {2u64} else {4u64}
+    let base=if bytes*n<=4 {entry+8} else {offset(b,entry+8,little)}
+    if base+n*bytes>b.len {return .None}
+    let p=base+i*bytes
+    .Some(if bytes==2 {word(b,p,little)} else {offset(b,p,little)})
+}
+
+// Classic unsigned, chunky, uncompressed strips only. Reject ambiguous layouts.
+fn strips(b:[u8],d:Negative) -> Option<Wide> {
+    if !valid(d.w,d.h) || d.depth!=16 || d.compression!=1 || (d.channels!=3 && d.channels!=1) {return .None}
+    let start=d.directory
+    if start<8 || start+2>b.len {return .None}
+    let le=b[0]==73
+    let count=word(b,start,le)
+    if start+6+12*count>b.len {return .None}
+    let offsets=0u64
+    let sizes=0u64
+    let rows=d.h
+    for i in 0..count {
+        let p=start+2+i*12
+        let key=word(b,p,le)
+        if key==273 {offsets=p}
+        if key==279 {sizes=p}
+        if key==278 {rows=strip_value(b,p,0,le) ?? return .None}
+        if key==284 || key==317 || key==266 || key==339 {
+            let n=offset(b,p+4,le)
+            if n==0 || n>d.channels {return .None}
+            for k in 0..n {
+                let v=strip_value(b,p,k,le) ?? return .None
+                if v!=1 {return .None}
+            }
+        }
+    }
+    if rows==0 || offsets==0 || sizes==0 {return .None}
+    let blocks=(d.h+rows-1)/rows
+    if offset(b,offsets+4,le)!=blocks || offset(b,sizes+4,le)!=blocks {return .None}
+    let total=d.w*d.h*d.channels
+    if total*2>b.len {return .None}
+    let samples:Vec<u16> = Vec.with_capacity<u16>(total)
+    for i in 0..blocks {
+        let at=strip_value(b,offsets,i,le) ?? return .None
+        let size=strip_value(b,sizes,i,le) ?? return .None
+        let left=d.h-rows*i
+        let height=if left<rows {left} else {rows}
+        if size!=height*d.w*d.channels*2 || at<8 || at+size>b.len {return .None}
+        for j in 0..(size/2) {samples.push(word(b,at+2*j,le).to_u16())}
+    }
+    .Some(Wide {w:d.w,h:d.h,channels:d.channels,data:move samples})
+}
+
+pub fn linear_rgb(b:[u8]) -> Option<Wide> {
+    if negative(b) is .Some(d) {
+        if d.photometric==34892 && d.channels==3 {return strips(b,d)}
+    }
+    .None
+}
+
+test "raw strips preserve low bytes and reject truncation" {
+    let b:[u8;44]=[73,73,42,0,8,0,0,0,2,0,17,1,4,0,1,0,0,0,38,0,0,0,23,1,4,0,1,0,0,0,6,0,0,0,0,0,0,0,1,0,255,128,255,255]
+    let d=Negative {w:1,h:1,channels:3,depth:16,directory:8}
+    if strips(b,d) is .Some(pic) {
+        assert pic.data[0]==1 && pic.data[1]==33023 && pic.data[2]==65535
+    } else {assert false}
+    assert strips(b[0..43],d) is .None
+    d.compression=7
+    assert strips(b,d) is .None
+}
+
+/// Restrict the IR interpretation to the SilverFast scanner layout. Other
+/// DNG masks are not assumed to be IR and are never used as transparency.
+pub fn silverfast(b:[u8]) -> bool {
+    if b.len<8 || b[0]!=b[1] || (b[0]!=73 && b[0]!=77) {return false}
+    let le=b[0]==73
+    let start=offset(b,4,le)
+    if start<8 || start+2>b.len || word(b,2,le)!=42 {return false}
+    let count=word(b,start,le)
+    if start+6+count*12>b.len {return false}
+    for i in 0..count {
+        let p=start+2+i*12
+        if word(b,p,le)==305 && word(b,p+2,le)==2 {
+            let n=offset(b,p+4,le)
+            let pos=offset(b,p+8,le)
+            return n>=10 && pos+n<=b.len && std.bytes.starts_with(b[pos..pos+n],b"SilverFast")
+        }
+    }
+    false
+}
+
+pub fn infrared(b:[u8]) -> Option<Wide> {
+    if !silverfast(b) {return .None}
+    if plane_directory(b,true) is .Some(mask) {return strips(b,mask)}
+    .None
+}
+
+test "software tag must be in bounds" {
+    let b:[u8;36]=[73,73,42,0,8,0,0,0,1,0,49,1,2,0,10,0,0,0,26,0,0,0,0,0,0,0,83,105,108,118,101,114,70,97,115,116]
+    assert silverfast(b)
+    assert !silverfast(b[0..35])
+    assert infrared(b) is .None
+}

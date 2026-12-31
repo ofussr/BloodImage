@@ -1,0 +1,54 @@
+namespace bloodimage
+
+pub fn extension_hint(path: str) -> str {
+    let ext = std.text.ascii_lower_str(std.path.extension(path) ?? "")
+    match ext {
+        "jpg" | "jpeg" => "JPEG"
+        "tif" | "tiff" => "TIFF"
+        "dng" | "arw" | "cr2" | "cr3" | "raf" | "nef" | "orf" | "pef" | "rw2" | "raw" => "RAW"
+        "png" => "PNG"
+        "bmp" | "webp" | "qoi" | "tga" => "EXTRA"
+        "dds" => "DDS"
+        "heic" => "HEIC"
+        "gif" => "GIF"
+        _ => ""
+    }
+}
+
+/// Identify the container before decoding. TIFF-based cameras can share
+/// a header with ordinary TIFF. Keep the camera hint for ambiguous files.
+pub fn identify(b:[u8],path:str) -> str {
+    if b.len>=3 && b[0]==255 && b[1]==216 && b[2]==255 {return "JPEG"}
+    if std.bytes.starts_with(b,[137,80,78,71,13,10,26,10]) {return "PNG"}
+    if std.bytes.starts_with(b,b"GIF87a") || std.bytes.starts_with(b,b"GIF89a") {return "GIF"}
+    if std.bytes.starts_with(b,b"DDS ") {return "DDS"}
+    if std.bytes.starts_with(b,b"BM") {return "BMP"}
+    if std.bytes.starts_with(b,b"qoif") {return "QOI"}
+    if std.bytes.starts_with(b,b"FUJIFILMCCD-RAW") {return "RAW"}
+    if b.len>=12 {
+        if std.bytes.starts_with(b,b"RIFF") && std.bytes.starts_with(b[8..12],b"WEBP") {return "WEBP"}
+        if std.bytes.starts_with(b[4..8],b"ftyp") {
+            let brand=b[8..12]
+            if std.bytes.starts_with(brand,b"crx ") {return "RAW"}
+            if std.bytes.starts_with(brand,b"heic") || std.bytes.starts_with(brand,b"heix") || std.bytes.starts_with(brand,b"mif1") {return "HEIC"}
+        }
+    }
+    if std.bytes.starts_with(b,[73,73,42,0]) || std.bytes.starts_with(b,[77,77,0,42]) {
+        if extension_hint(path)=="RAW" || (negative(b) is .Some(_)) {return "RAW"}
+        return "TIFF"
+    }
+    if b.len>=18 && std.bytes.starts_with(b[b.len-18..b.len],b"TRUEVISION-XFILE.") && b[b.len-1]==0 {return "TGA"}
+    ""
+}
+
+test "container beats a misleading name" {
+    assert identify(b"GIF89a","x.jpg")=="GIF"
+    assert identify([255,216,255],"x.png")=="JPEG"
+    assert identify(b"RIFF1234WEBP","")=="WEBP"
+    assert identify(b"1234ftypcrx ","x.heic")=="RAW"
+    assert identify(b"1234ftypheic","")=="HEIC"
+    assert identify(b"1234ftypavif","")==""
+    assert identify(b"GIF","x.gif")==""
+    assert identify([],"a.jpg")==""
+    assert extension_hint("a.TiF")=="TIFF"
+}

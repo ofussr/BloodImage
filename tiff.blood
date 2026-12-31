@@ -1,0 +1,96 @@
+namespace bloodimage
+
+fn word(b:[u8],p:u64,little:bool) -> u64 {
+    if little {le16(b,p)} else {256*b[p].to_u64()+b[p+1].to_u64()}
+}
+
+fn offset(b:[u8],p:u64,little:bool) -> u64 {
+    if little {le32(b,p)} else {65536*word(b,p,false)+word(b,p+2,false)}
+}
+
+@derive(Copy)
+pub struct Tiff {
+    depth:u64=8
+    orientation:u64=1
+    profile:u64=0
+    length:u64=0
+    layers:u64=1
+}
+
+pub fn tags(b:[u8]) -> Option<Tiff> {
+    if b.len<8 || b[0]!=b[1] || (b[0]!=73 && b[0]!=77) {return .None}
+    let little=b[0]==73
+    if word(b,2,little)!=42 {return .None}
+    let start=offset(b,4,little)
+    if start<8 || start+2>b.len {return .None}
+    let count=word(b,start,little)
+    if start+6+count*12>b.len {return .None}
+    let meta=Tiff {}
+    for i in 0..count {
+        let p=start+2+i*12
+        let tag=word(b,p,little)
+        let kind=word(b,p+2,little)
+        let n=offset(b,p+4,little)
+        let value=offset(b,p+8,little)
+        if tag==258 {
+            if kind!=3 || n==0 || n>4 {return .None}
+            let pos=if n<=2 {p+8} else {value}
+            if pos+2*n>b.len {return .None}
+            meta.depth=word(b,pos,little)
+            for c in 0..n {
+                if word(b,pos+2*c,little)!=meta.depth {return .None}
+            }
+        }
+        if tag==274 {
+            if kind!=3 || n!=1 {return .None}
+            meta.orientation=word(b,p+8,little)
+        }
+        if tag==34675 {
+            if n<128 || n>16777216 || value+n>b.len {return .None}
+            meta.profile=value
+            meta.length=n
+        }
+    }
+    .Some(meta)
+}
+
+pub struct Wide {
+    w:u64
+    h:u64
+    channels:u64
+    data:Vec<u16>
+}
+
+pub fn wide(b:[u8]) -> Option<Wide> {
+    let caps=image.Caps {max_pixels:75000000}
+    let src=if b.len>8 && b[0]==137 {image.png_decode_16(b,caps) ?? return .None} else {image.tiff_decode_16(b,caps) ?? return .None}
+    let w=src.width.to_u64()
+    let h=src.height.to_u64()
+    let c:u64=match src.color { .Rgb=>3, .Rgba=>4, _=>0 }
+    if c==0 || !valid(w,h) || src.samples.len()!=w*h*c {return .None}
+    .Some(Wide {w:w,h:h,channels:c,data:move src.samples})
+}
+
+test "RGB16 stays exact through TIFF" {
+    let samples:Vec<u16> = Vec.new()
+    samples.push(1)
+    samples.push(0x80ff)
+    samples.push(65535)
+    let src=image.Image16 {width:1,height:1,color:.Rgb,samples:move samples}
+    let b=image.tiff_encode_16(src)?
+    if wide(b.view_of()) is .Some(decoded) {
+        assert decoded.data==src.samples
+    } else {assert false}
+}
+
+test "preserve RGB16 PNG low bytes" {
+    let samples:Vec<u16> = Vec.new()
+    samples.push(1)
+    samples.push(0x80ff)
+    samples.push(65535)
+    let src=image.Image16 {width:1,height:1,color:.Rgb,samples:move samples}
+    let b=image.png_encode_16(src)?
+    if wide(b.view_of()) is .Some(decoded) {
+        assert decoded.data==src.samples
+    } else {assert false}
+}

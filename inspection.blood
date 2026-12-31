@@ -1,0 +1,41 @@
+namespace bloodimage
+
+/// Byte ranges in tags refer to the caller's original, unmodified buffer.
+pub struct Inspection {
+    tags:Metadata
+    icc:Option<Profile>
+    standalone:bool
+    jpeg:Option<[u64;4]>
+    tiff:Option<Tiff>
+    raw:Option<Negative>
+}
+
+pub fn inspect(b:[u8]) -> Inspection {
+    let meta=metadata(b)
+    let at=meta.profile.at
+    let n=meta.profile.size
+    let standalone=b.len>=40 && std.bytes.starts_with(b[36..40],b"acsp") && identify(b,"")==""
+    let icc:Option<Profile> = .None
+    if standalone {icc=inspect_icc(b)}
+    else if n>0 && at<=b.len && n<=b.len-at {icc=inspect_icc(b[at..at+n])}
+    Inspection {tags:move meta,icc:move icc,standalone:standalone,jpeg:jpeg_grid(b),tiff:tags(b),raw:negative(b)}
+}
+
+pub fn heic_details(src:[u8]) -> Option<[u64;9]> needs {Native} {
+    let values=[0u64;9]
+    if Native.heic_info(src,mut values)==0 {return .None}
+    .Some(values)
+}
+
+test "empty metadata and truncated standalone profile" {
+    let empty=inspect([])
+    assert empty.tags.orientation==1 && empty.icc is .None
+    let b=Vec.zeroed_u8(36)
+    b.push_str("acsp")
+    let bad=inspect(b.view_of())
+    assert bad.standalone && bad.icc is .None
+    b[0]=255
+    b[1]=216
+    b[2]=255
+    assert !inspect(b.view_of()).standalone
+}

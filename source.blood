@@ -1,0 +1,42 @@
+namespace bloodimage
+
+/// Bounded ownership for files handled by the Blood decoders.
+pub struct Source {
+    bytes:std.bytes.Bytes
+    kind:str
+}
+
+pub fn read_source(path:str) -> Option<Source> needs {std.sys.Fs} {
+    let bytes=std.sys.Fs.read_regular_bounded(path,268435456) ?? return .None
+    let kind=identify(bytes.view_of(),path)
+    if kind=="" {kind=extension_hint(path)}
+    .Some(Source {bytes:move bytes,kind:move kind})
+}
+
+/// Decide on sample precision before allocating an output buffer.
+pub fn route(b:[u8],kind:str) -> str {
+    if kind=="RAW" || kind=="HEIC" || kind=="" {return "native"}
+    if kind=="TIFF" {return "tiff"}
+    if kind=="DDS" {return "dds"}
+    if kind=="PNG" {
+        if !plain_png(b) {return "native"}
+        if b[24]==16 {return "wide"}
+    }
+    "rgba"
+}
+
+pub fn primary(path:str) -> Option<Source> needs {std.sys.Fs} {
+    let hint=extension_hint(path)
+    // Camera files may exceed the in-memory limit. LibRaw reads them directly.
+    if hint=="RAW" || hint=="HEIC" {return .None}
+    read_source(path)
+}
+
+test "route selects precision and native fallback" {
+    assert route([],"RAW")=="native"
+    assert route([],"HEIC")=="native"
+    assert route([],"PNG")=="native"
+    assert route([],"TIFF")=="tiff"
+    assert route([],"DDS")=="dds"
+    assert route([],"GIF")=="rgba"
+}

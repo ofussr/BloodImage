@@ -1,0 +1,117 @@
+namespace bloodimage
+
+@derive(Copy)
+pub struct Negative {
+    w:u64=0
+    h:u64=0
+    channels:u64=1
+    depth:u64=0
+    photometric:u64=0
+    compression:u64=1
+    directory:u64=0
+    auxiliary_depth:u64=0
+}
+
+/// Locate the largest non-reduced LinearRaw or CFA directory in a classic DNG.
+/// Do not treat the thumbnail's channel layout or ICC profile as the raw image's.
+pub fn negative(b:[u8]) -> Option<Negative> {
+    plane_directory(b,false)
+}
+
+fn plane_directory(b:[u8],want_mask:bool) -> Option<Negative> {
+    let list=directories(b)
+    if list.len()==0 || list.len()>64 {return .None}
+    let le=b[0]==73
+    let dng=false
+    let best=Negative {}
+    let mask=Negative {}
+    let i=0u64
+    while i<list.len() {
+        let start=list[i]
+        if start<8 || start+2>b.len {return .None}
+        let count=word(b,start,le)
+        if count>4096 || start+6+count*12>b.len {return .None}
+        let reduced=false
+        let auxiliary=false
+        let pic=Negative {directory:start}
+        for j in 0..count {
+            let p=start+2+12*j
+            let key=word(b,p,le)
+            let kind=word(b,p+2,le)
+            let n=offset(b,p+4,le)
+            let v=offset(b,p+8,le)
+            if key==50706 && i==0 && kind==1 && n==4 && b[p+8]==1 {dng=true}
+            if key==330 {
+                if (kind!=4 && kind!=13) || n==0 || n>64-list.len() {return .None}
+                let pos=if n==1 {p+8} else {v}
+                if pos+4*n>b.len {return .None}
+                for k in 0..n {
+                    let id=offset(b,pos+4*k,le)
+                    for seen in list {if seen==id {return .None}}
+                    list.push(id)
+                }
+            }
+            if key==258 && kind==3 && n>0 && n<=16 {
+                let pos=if n<=2 {p+8} else {v}
+                if pos+2*n>b.len {return .None}
+                pic.depth=word(b,pos,le)
+                for k in 1u64..n {if word(b,pos+2*k,le)!=pic.depth {pic.depth=0}}
+            }
+            if n!=1 || (kind!=3 && kind!=4) {continue}
+            let value=if kind==3 {word(b,p+8,le)} else {v}
+            if key==254 {reduced=value!=0; auxiliary=value==4}
+            if key==256 {pic.w=value}
+            if key==257 {pic.h=value}
+            if key==259 {pic.compression=value}
+            if key==262 {pic.photometric=value}
+            if key==277 {pic.channels=value}
+        }
+        if !dng {return .None}
+        if auxiliary && pic.channels==1 && pic.photometric==1 && pic.depth>0 {mask=pic}
+        if !reduced && (pic.photometric==34892 || pic.photometric==32803) && pic.channels>0 && pic.channels<=16 && pic.depth>0 && pic.w*pic.h>best.w*best.h {
+            best=move pic
+        }
+        i+=1
+    }
+    if mask.w==best.w && mask.h==best.h {best.auxiliary_depth=mask.depth}
+    if best.directory==0 {return .None}
+    if want_mask {
+        if best.photometric!=34892 || best.channels!=3 || best.depth!=16 || best.auxiliary_depth!=16 {return .None}
+        return .Some(move mask)
+    }
+    .Some(move best)
+}
+
+test "reject a looping DNG SubIFD" {
+    let b:[u8;38]=[73,73,42,0,8,0,0,0,2,0,18,198,1,0,4,0,0,0,1,4,0,0,74,1,4,0,1,0,0,0,8,0,0,0,0,0,0,0]
+    assert negative(b) is .None
+}
+
+test "read main linear DNG layout and require version" {
+    let b=Vec.zeroed_u8(74)
+    b[0]=73
+    b[1]=73
+    b[2]=42
+    b[4]=8
+    b[8]=5
+    for i in 0u64..5u64 {
+        let p=10+12*i
+        b[p]=i.to_u8()
+        b[p+1]=1
+        b[p+2]=3
+        b[p+4]=1
+    }
+    b[18]=100
+    b[30]=50
+    b[42]=16
+    b[46]=6
+    b[54]=76
+    b[55]=136
+    assert negative(b.view_of()) is .None
+    b[58]=18
+    b[59]=198
+    b[60]=1
+    b[62]=4
+    b[66]=1
+    if negative(b.view_of()) is .Some(pic) {assert pic.w==100 && pic.h==50 && pic.depth==16} else {assert false}
+}

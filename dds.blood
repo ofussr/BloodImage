@@ -1,0 +1,115 @@
+namespace bloodimage
+
+fn le16(b:[u8],p:u64) -> u64 { b[p].to_u64()+256*b[p+1].to_u64() }
+fn le32(b:[u8],p:u64) -> u64 { le16(b,p)+65536*le16(b,p+2) }
+
+fn component(b:[u8],p:u64,i:u64) -> u8 {
+    let a=b[p].to_u64()
+    let d=b[p+1].to_u64()
+    let bits=le32(b,p+2)+4294967296*le16(b,p+6)
+    let k=(bits>>(3*i))&7
+    if k==0 {return a.to_u8()}
+    if k==1 {return d.to_u8()}
+    if a>d {return (((8-k)*a+(k-1)*d)/7).to_u8()}
+    if k==6 {return 0}
+    if k==7 {return 255}
+    (((6-k)*a+(k-1)*d)/5).to_u8()
+}
+
+fn channel(v:u64,c:u64) -> u64 {
+    if c==0 {return (v>>11)*255/31}
+    if c==1 {return ((v>>5)&63)*255/63}
+    (v&31)*255/31
+}
+
+fn block(mut dst:Vec<u8>,b:[u8],p:u64,kind:u64,w:u64,h:u64,x:u64,y:u64) {
+    let color=p+(if kind==2 || kind==3 {8u64} else {0u64})
+    let a=le16(b,color)
+    let d=le16(b,color+2)
+    let codes=le32(b,color+4)
+    for i in 0u64..16u64 {
+        let px=x+i%4
+        let py=y+i/4
+        if px>=w || py>=h {continue}
+        let off=4*(py*w+px)
+        dst[off+3]=255
+        if kind>=4 {
+            dst[off]=component(b,p,i)
+            if kind==5 {dst[off+1]=component(b,p+8,i)}
+            continue
+        }
+        let k=(codes>>(2*i))&3
+        if kind==1 && a<=d && k==3 {dst[off+3]=0;continue}
+        for c in 0u64..3u64 {
+            let u=channel(a,c)
+            let v=channel(d,c)
+            let sample=if k==0 {u} else if k==1 {v} else if kind==1 && a<=d {(u+v)/2} else if k==2 {(2*u+v)/3} else {(u+2*v)/3}
+            dst[off+c]=sample.to_u8()
+        }
+        if kind==2 {dst[off+3]=(((b[p+i/2].to_u64()>>(4*(i%2)))&15)*17).to_u8()}
+        if kind==3 {dst[off+3]=component(b,p,i)}
+    }
+}
+
+/// Top mip of unsigned BC1–BC5. Reject unsupported signed or array layouts.
+pub fn dds(b:[u8]) -> Option<Raster> {
+    if b.len<128 || le32(b,0)!=0x20534444 || le32(b,4)!=124 || le32(b,76)!=32 {return .None}
+    let w=le32(b,16)
+    let h=le32(b,12)
+    if !valid(w,h) || le32(b,112)!=0 {return .None}
+    let code=le32(b,84)
+    let p=128u64
+    let kind:u64=match code {
+        0x31545844 => 1
+        0x33545844 => 2
+        0x35545844 => 3
+        0x31495441 | 0x55344342 => 4
+        0x32495441 | 0x55354342 => 5
+        0x30315844 => {
+            if b.len<148 || le32(b,132)!=3 || le32(b,140)!=1 || (le32(b,136)&4)!=0 {return .None}
+            p=148
+            match le32(b,128) {
+                71 | 72 => 1
+                74 | 75 => 2
+                77 | 78 => 3
+                80 => 4
+                83 => 5
+                _ => 0
+            }
+        }
+        _ => 0
+    }
+    if kind==0 {return .None}
+    let step=if kind==1 || kind==4 {8u64} else {16u64}
+    let cols=(w+3)/4
+    let rows=(h+3)/4
+    if p+step*cols*rows>b.len {return .None}
+    let pixels=Vec.zeroed_u8(w*h*4)
+    for row in 0..rows {
+        for col in 0..cols {
+            block(mut pixels,b,p,kind,w,h,col*4,row*4)
+            p+=step
+        }
+    }
+    .Some(Raster {w:w,h:h,pixels:move pixels})
+}
+
+test "BC1 transparent and edge crop" {
+    let b=Vec.zeroed_u8(8)
+    b[4]=3
+    let dst=Vec.zeroed_u8(8)
+    block(mut dst,b.view_of(),0,1,2,1,0,0)
+    assert dst[3]==0 && dst[7]==255
+    assert dds(b.view_of()) is .None
+}
+test "BC2 BC3 BC4 BC5 components" {
+    let b=Vec.zeroed_u8(16)
+    b[0]=85
+    b[8]=127
+    let dst=Vec.zeroed_u8(4)
+    for k in 2u64..6u64 {
+        block(mut dst,b.view_of(),0,k,1,1,0,0)
+        if k<4 {assert dst[3]==85} else {assert dst[0]==85}
+        if k==5 {assert dst[1]==127}
+    }
+}

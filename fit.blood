@@ -1,0 +1,76 @@
+namespace bloodimage
+
+/// Return the original bytes as well so 1:1 and zoom never sample the reduced raster.
+pub struct Pair {
+    sw:u64=0
+    sh:u64=0
+    full:Vec<u8>
+    small:Vec<u8>
+}
+
+pub fn downsample(move pixels:Vec<u8>,w:u64,h:u64,x:u64,y:u64) -> Pair {
+    if !valid(w,h) || pixels.len()!=w*h*4 || x==0 || y==0 || x>=w || y>=h || x*y>4194304 {
+        return Pair {full:move pixels,small:Vec.new()}
+    }
+    let src=image.Image {w:w.to_u32(),h:h.to_u32(),pixels:move pixels}
+    let dst=image.resize(src,x.to_u32(),y.to_u32()) ?? return Pair {full:move src.pixels,small:Vec.new()}
+    Pair {sw:x,sh:y,full:move src.pixels,small:move dst.pixels}
+}
+
+test "Lanczos preserves original and constant RGBA" {
+    let data:Vec<u8> = Vec.filled(32*32*4,127)
+    let result=downsample(move data,32,32,16,16)
+    assert result.full.len()==4096 && result.small.len()==1024
+    for v in result.full {assert v==127}
+    for v in result.small {assert v==127}
+}
+
+test "no enlargement or partial frame" {
+    let data=Vec.zeroed_u8(8)
+    let result=downsample(move data,2,2,1,1)
+    assert result.small.len()==0 && result.full.len()==8
+}
+
+pub fn turn(current: i32, direction: i32) -> i32 {
+    ((current % 4 + direction % 4) % 4 + 4) % 4
+}
+
+pub fn fit(w: f64, h: f64, width: f64, height: f64, turns: i32) -> f64 {
+    if w <= 0.0 || h <= 0.0 || width <= 0.0 || height <= 0.0 { return 0.0 }
+    let x = width / (if turns % 2 == 0 { w } else { h })
+    let y = height / (if turns % 2 == 0 { h } else { w })
+    if x < y { x } else { y }
+}
+
+
+/// Fit a second raster in physical pixels while preserving the original.
+pub fn fit_pair(move data:Vec<u8>,w:u64,h:u64,width:f64,height:f64,turns:i32) -> Pair {
+    let scale=fit(w.to_f64(),h.to_f64(),width,height,turns)
+    if !(scale>0.0 && scale<1.0) {return Pair {full:move data,small:Vec.new()}}
+    let x=(w.to_f64()*scale+0.5).to_u64()
+    let y=(h.to_f64()*scale+0.5).to_u64()
+    downsample(move data,w,h,x,y)
+}
+
+/// Physical quarter turns for clients without GPU transforms.
+pub fn rotated(move pic:Raster,turns:i32) -> Raster {
+    let orientation=match turn(0,turns) {1=>6u64,2=>3u64,3=>8u64,_=>1u64}
+    oriented(move pic,orientation)
+}
+
+test "clockwise then counterclockwise restores a non-square raster" {
+    let data=Vec.zeroed_u8(24)
+    for i in 0u64..24u64 {data[i]=i.to_u8()}
+    let r=rotated(Raster {w:3,h:2,pixels:data.clone()},1)
+    assert r.w==2 && r.h==3 && r.pixels[0]==12
+    let original=rotated(move r,-1)
+    assert original.w==3 && original.h==2 && original.pixels==data
+    assert turn(-9,1)==0
+}
+
+test "rotated fit uses physical target and leaves 1:1 intact" {
+    let a=fit_pair(Vec.zeroed_u8(32*16*4),32,16,8.0,16.0,1)
+    assert a.sw==16 && a.sh==8 && a.small.len()==512
+    let b=fit_pair(move a.full,32,16,32.0,16.0,0)
+    assert b.full.len()==2048 && b.small.len()==0 && b.sw==0
+}

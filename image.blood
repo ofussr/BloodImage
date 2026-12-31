@@ -1,0 +1,73 @@
+namespace bloodimage
+
+pub struct Raster {
+    w:u64
+    h:u64
+    pixels:Vec<u8>
+}
+
+pub fn valid(w:u64,h:u64) -> bool {
+    w>0 && h>0 && w<=16384 && h<=16384 && w*h<=75000000
+}
+
+/// Returns unassociated, uncorrected source RGBA. Caller handles embedded profiles.
+pub fn decode(data:[u8]) -> Option<Raster> {
+    let caps = image.Caps { max_pixels:75000000 }
+    let info = image.inspect(data,caps) ?? return .None
+    if !valid(info.w.to_u64(),info.h.to_u64()) { return .None }
+    let pic = image.decode(data,caps) ?? return .None
+    let w = pic.w.to_u64()
+    let h = pic.h.to_u64()
+    if !valid(w,h) || pic.pixels.len()!=4*w*h { return .None }
+    .Some(Raster { w:w,h:h,pixels:move pic.pixels })
+}
+
+test "bounded dimensions" {
+    assert valid(5500,3819)
+    assert !valid(16384,16384)
+    assert !valid(0,1)
+}
+
+test "unknown signature" {
+    assert decode([1,2,3]) is .None
+}
+
+/// Leave high precision and color-tagged PNG files on the reference path.
+pub fn plain_png(data:[u8]) -> bool {
+    if data.len<33 { return false }
+    let p=8u64
+    while p+12<=data.len {
+        let count = data[p].to_u64()*16777216+data[p+1].to_u64()*65536+data[p+2].to_u64()*256+data[p+3].to_u64()
+        if count>data.len-p-12 {return false}
+        if data[p+4]==105 && data[p+5]==67 && data[p+6]==67 && data[p+7]==80 { return false }
+        if data[p+4]==73 && data[p+5]==68 && data[p+6]==65 && data[p+7]==84 { return true }
+        p += count+12
+    }
+    false
+}
+
+test "straight RGBA survives BMP WebP TGA and QOI" {
+    let v = Vec.zeroed_u8(8)
+    v[0]=245
+    v[3]=255
+    v[5]=210
+    v[7]=128
+    let src=image.Image {w:2,h:1,pixels:move v}
+    let bmp=image.bmp_encode(src)?
+    let tga=image.tga_encode(src)?
+    let qoi=image.qoi_encode(src)?
+    let webp=image.webp_encode(src)?
+    for data in [move bmp,move tga,move qoi,move webp] {
+        if decode(data.view_of()) is .Some(pic) {
+            assert pic.w==2 && pic.h==1 && src.pixels==pic.pixels
+        } else { assert false }
+    }
+}
+
+test "empty input and truncated image headers" {
+    assert decode([]) is .None
+    assert decode([255,216,255,224]) is .None
+    assert decode([137,80,78,71,13,10,26,10]) is .None
+    assert decode([71,73,70,56,57,97]) is .None
+    assert dds([68,68,83,32]) is .None
+}

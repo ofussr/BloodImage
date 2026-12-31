@@ -1,0 +1,183 @@
+namespace bloodimage
+@export("bv_version")
+pub fn version_number() -> u64 { 1 }
+
+struct Output {pair:Pair}
+
+@export("bv_decode")
+pub fn decode_file(raw:[u8],page:u64,mode:u64,width:f64,height:f64,turns:i32,mut meta:[u64]) -> u64 {
+    provide {std.sys.Host,Native} {
+        let path=std.bytes.to_str(raw) ?? return 0
+        if meta.len!=8 {return 0}
+        let pic=load(path,Request {page:page,mode:mode})
+        if pic.w==0 {return 0}
+        let p=fit_pair(move pic.data,pic.w,pic.h,if pic.animated {0.0} else {width},height,turns)
+        meta[0]=pic.w
+        meta[1]=pic.h
+        meta[2]=pic.pages
+        meta[3]=pic.ms
+        meta[4]=if pic.animated {1} else {0}
+        meta[5]=p.sw
+        meta[6]=p.sh
+        meta[7]=p.full.len()
+        match std.hot.try_box_new(Output {pair:move p}) {.Ok(id)=>id,_=>0}
+    }
+}
+
+fn transfer_pixels(src:[u8],mut dst:[u8]) -> bool {
+    if src.len!=dst.len {return false}
+    for i in 0..src.len {dst[i]=src[i]}
+    true
+}
+
+@export("bv_pixels")
+pub fn take_pixels(id:u64,mut full:[u8],mut small:[u8]) -> i32 {
+    let v=std.hot.try_box_into_inner<Output>(id) ?? return 0
+    if transfer_pixels(v.pair.full.view_of(),mut full) && transfer_pixels(v.pair.small.view_of(),mut small) {1} else {0}
+}
+
+@export("bv_anim")
+pub fn open_movie(raw:[u8]) -> u64 {
+    provide {std.sys.Host} {
+        let path=std.bytes.to_str(raw) ?? return 0
+        let a=start_animation(path) ?? return 0
+        match std.hot.try_box_new(move a) {.Ok(id)=>id,_=>0}
+    }
+}
+@export("bv_release")
+pub fn release_movie(id:u64) -> bool {std.hot.try_box_drop<Animation>(id)}
+
+@export("bv_step")
+pub fn movie_step(id:u64,mut dst:[u8],w:u64,h:u64) -> u64 {
+    provide {Native} {
+        let a=std.hot.try_box_take<Animation>(id) ?? return 0
+        let b:Vec<u8> = Vec.new()
+        let delay=advance(mut a,mut b)
+        if std.hot.try_box_put(id,move a) is .Some(_) {return 0}
+        if delay==0 || !transfer_pixels(b.view_of(),mut dst) || Native.display([],mut dst,w,h)==0 {return 0}
+        delay
+    }
+}
+
+@export("bv_ram")
+pub fn free_memory() -> u64 {provide {Native} {Native.available()}}
+@export("bv_screen")
+pub fn screen(x:i32,y:i32) -> i32 {provide {Native} {Native.monitor(x,y)}}
+@export("bv_info")
+pub fn details_file(raw:[u8]) -> i32 {
+    provide {std.sys.Host,Native} {
+        let path=std.bytes.to_str(raw) ?? return 1
+        (report(path) ?? return 1).to_i32()
+    }
+}
+@export("bv_compare")
+pub fn compare_file(raw:[u8]) -> i32 {
+    provide {std.sys.Host,Native} {
+        let path=std.bytes.to_str(raw) ?? return -1
+        let photo=candidate(path) ?? return 0
+        let refpic=fallback(path,0)
+        if photo.animated && !gif_parity(path,photo.w,photo.h) {return -1}
+        if photo.w!=refpic.w || photo.h!=refpic.h || photo.data!=refpic.data {return -1}
+        1
+    }
+}
+fn gif_parity(path:str,w:u64,h:u64) -> bool needs {Native,std.sys.Fs} {
+    let b:Vec<u8> = Vec.new()
+    b.push_str(path)
+    let handle=Native.gif_open(b.view_of())
+    if handle==0 {return false}
+    defer Native.gif_close(handle)
+    let anim=start_animation(path)
+    let rgba=Vec.zeroed_u8(w*h*4)
+    let reference=Vec.zeroed_u8(w*h*4)
+    for _ in 0..167 {
+        let delay=Native.gif_next(handle,mut reference.view_of_mut())
+        let actual=next_frame(mut anim,mut rgba,w,h)
+        if actual!=delay || (delay!=0 && rgba!=reference) {return false}
+        if delay==0 {break}
+    }
+    true
+}
+fn report(path:str) -> u8 needs {Native,std.sys.Fs,std.sys.Stdio} fails {std.sys.IoError} {
+    let source=read_source(path) ?? return 1
+    let b=source.bytes.view_of()
+    if source.kind=="HEIC" {
+        let values=heic_details(b) ?? {
+            std.sys.Stdio.write_out("Invalid HEIC primary image\n")?
+            return 1
+        }
+        let w=values[0]
+        let h=values[1]
+        let bits=values[2]
+        let alpha=values[3]
+        let size=values[4]
+        std.sys.Stdio.write_out("HEIC primary  $w x $h  bits=$bits  alpha=$alpha  ICC=$size (bytes)\n")?
+        if values[5]!=0 || values[6]!=0 {
+            let primaries=values[5]
+            let transfer=values[6]
+            let matrix=values[7]
+            let range=values[8]
+            std.sys.Stdio.write_out("NCLX primaries=$primaries  transfer=$transfer  matrix=$matrix  full_range=$range\n")?
+        }
+        return 0
+    }
+    let details=inspect(b)
+    let info=move details.tags
+    if details.jpeg is .Some(grid) {
+        let w=grid[2]
+        let h=grid[3]
+        let aligned=if grid[0]%w==0 && grid[1]%h==0 {"yes"} else {"no"}
+        std.sys.Stdio.write_out("JPEG MCU $w x $h  all quarter-turn edges aligned=$aligned\n")?
+    }
+    if source.kind=="TIFF" {
+        if details.tiff is .Some(tags) {
+            let bits=tags.depth
+            let profile=tags.length
+            std.sys.Stdio.write_out("TIFF bits/sample=$bits  profile=$profile bytes\n")?
+        }
+    }
+    if details.raw is .Some(raw) {
+        let w=raw.w
+        let h=raw.h
+        let channels=raw.channels
+        let depth=raw.depth
+        let total=channels*depth
+        let comp=raw.compression
+        let layout=if raw.photometric==34892 {"LinearRaw"} else {"CFA"}
+        std.sys.Stdio.write_out("DNG $layout  $w x $h  channels=$channels  bits=$depth  bits/pixel=$total  compression=$comp\n")?
+        if raw.auxiliary_depth>0 {
+            let aux=raw.auxiliary_depth
+            let combined=total+aux
+            if infrared(b) is .Some(ir) {
+                let count=ir.data.len()
+                let sum=0u64
+                for value in ir.data {sum+=value.to_u64()}
+                std.sys.Stdio.write_out("SilverFast IR  samples=$count  sum=$sum\n")?
+            }
+            std.sys.Stdio.write_out("Separate full-size grayscale mask  bits=$aux  combined bits/pixel=$combined\n")?
+        }
+        std.sys.Stdio.write_out("Metadata below refers to the first directory.\n")?
+    }
+    let n=info.profile.size
+    let standalone=details.standalone
+    if details.icc is .Some(profile) {
+        let major=profile.major
+        let minor=profile.minor
+        let count=profile.tags
+        let intent=profile.intent
+        let space=match profile.space {0x52474220=>"RGB",0x47524159=>"Gray",0x434d594b=>"CMYK",_=>"other"}
+        std.sys.Stdio.write_out("ICC v$major.$minor  space=$space  tags=$count  intent=$intent\n")?
+        if standalone {return 0}
+    } else if standalone || n>0 {
+        std.sys.Stdio.write_out("Malformed or unsupported ICC profile\n")?
+        return 1
+    }
+    let exif=info.exif.size
+    let xmp=info.xmp.size
+    let iptc=info.iptc.size
+    let icc=info.icc_bytes
+    let ori=info.orientation
+    std.sys.Stdio.write_out("Orientation=$ori  EXIF=$exif  XMP=$xmp  IPTC=$iptc  ICC=$icc (bytes)\n")?
+    0
+}
+
