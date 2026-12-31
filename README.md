@@ -9,7 +9,7 @@ The caller can read metadata spans with metadata, apply the indicated EXIF trans
 
 ## Build and test
 
-BloodImage 0.1.0 builds independently with Blood 0.0.28. See [API.md](API.md) for Debian 13 dependencies and source examples. Install Git, curl, CA certificates, build-essential, Clang, lld, zip and unzip. For Windows cross-builds also install zstd, gcc-mingw-w64-x86-64 and binutils-mingw-w64-x86-64.
+BloodImage 0.1.0 builds independently with [Blood](https://github.com/anomalyco/blood) 0.0.28. See [API.md](API.md) for Debian 13 dependencies and source examples. Install Git, curl, CA certificates, build-essential, Clang, lld, zip and unzip. For Windows cross-builds also install zstd, gcc-mingw-w64-x86-64 and binutils-mingw-w64-x86-64.
 
 ```bash
 chmod +x native/link.sh
