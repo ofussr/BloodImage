@@ -58,6 +58,8 @@ jobs:
         id: package
         run: |
           if [[ $PLATFORM == windows ]]; then
+            wine_root=$(mktemp -d)
+            export WINEPREFIX="$wine_root/wine"
             xvfb-run -a bash ci/package.sh "$PLATFORM" "$CPU"
           else
             bash ci/package.sh "$PLATFORM" "$CPU"
