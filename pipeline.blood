@@ -61,7 +61,11 @@ pub fn candidate(path:str) -> Option<Decoded> needs { Native, std.sys.Clock, std
     if decoded is .Some(pic) {
         let pixels=move pic.pixels
         let profile=webp_profile(src)
-        if profile.size>0 {
+        if source.kind=="JPEG" {
+            if jpeg_icc(src,pic.w,pic.h) is .Some(icc) {
+                if Native.tagged(mut pixels.view_of_mut(),pic.w,pic.h,icc.view_of())==0 {return .None}
+            } else if Native.display(src,mut pixels.view_of_mut(),pic.w,pic.h)==0 {return .None}
+        } else if profile.size>0 {
             let icc=src[profile.at..profile.at+profile.size]
             if Native.tagged(mut pixels.view_of_mut(),pic.w,pic.h,icc)==0 {return .None}
         } else if Native.display(src,mut pixels.view_of_mut(),pic.w,pic.h)==0 {return .None}

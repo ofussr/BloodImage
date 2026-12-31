@@ -20,9 +20,14 @@
 - [x] Exercise three-page RGB TIFFs in both byte orders with 8- and 16-bit pages.
 - [ ] Expand the collection of camera RAW files beyond the two DNGs.
 - [x] Prepare standalone sources, a manual four-job workflow and separate binary archives.
-- [ ] Publish the first tag and pin its commit in BloodViewer.
+- [x] Publish 0.1.0-beta.7 and use its pinned revision in BloodViewer RC.2.
 - [x] beta.3 — Move decode, resize, metadata and GIF playback into the baseline BloodImage shared library. Keep window management and texture upload in BloodViewer.
 - [x] beta.4 — Build baseline and v3 engines for both platforms. Opt into v3 with BLOODIMAGE_CPU=x86-64-v3 on compatible hosts.
 - [x] beta.5 — Choose v3 automatically only with complete CPU and OS support. Resolve the entire ABI before accepting the module and fall back to baseline.
 - [x] beta.6 — Remove a redundant startup memory query. Add --engine diagnostics and validate automatic selection, ABI lifetime and recovery.
 - [x] beta.7 — Upgrade the compiler and locked packages to Blood 0.0.28.
+
+## 0.1.0
+- [x] Reassemble RGB JPEG APP2 ICC fragments in Blood and compare with libjpeg.
+- [x] Check baseline and v3 ABI against beta.7 on Linux and Windows.
+- [ ] Extend the Blood path for tagged PNG after 16-bit and grayscale parity tests.

@@ -1,4 +1,4 @@
-# BloodImage 0.1.0-beta.7
+# BloodImage 0.1.0
 
 ## Standalone Linux consumer
 
@@ -42,7 +42,7 @@ absolute location for this local test. Use test-api.sh as the source example.
   if a previous frame must be retained.
 - Native display profiles are process state. Select a monitor between batches,
   after joining decode workers. The bv_* symbols are an internal bridge.
-  This beta makes no cross-language ABI guarantee.
+  Use the generated ABI 1 header with the matching release. Internal bv_* codec helpers may change.
 
 To check a second version set BLOODIMAGE_SOURCE to its source directory before
 running test-api.sh. The compatibility probe covers load and fit_pair. Other

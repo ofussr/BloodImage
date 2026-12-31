@@ -1,13 +1,13 @@
-# BloodImage 0.1.0-beta.7
+# BloodImage 0.1.0
 
 ## Русский
 
-Первая самостоятельная бета для публикации. Библиотека на Blood 0.0.28 с нативными кодеками для чтения изображений, обработки ICC-профилей, масштабирования, воспроизведения GIF и работы со сканами SilverFast RGB+ИК.
+Библиотека чтения изображений на Blood 0.0.28. В этой версии Blood читает фрагменты ICC-профиля из заголовка RGB JPEG и собирает их по номеру даже при ином порядке записи. Для нестандартных заголовков сохранён путь через libjpeg. Цвет преобразует Little CMS.
 
-Выберите архив для своей ОС и процессора. Если сомневаетесь, берите x86-64. Для x86-64-v3 нужна поддержка со стороны процессора и ОС. В каждом архиве есть bloodimage.h. В Windows оставьте DLL вместе. В Linux установите системные кодеки. ABI 1 пока может измениться.
+Выберите один архив для своей ОС. Если сомневаетесь в поддержке x86-64-v3, выбирайте x86-64. В комплекте заголовок bloodimage.h для ABI 1. В Windows оставьте DLL вместе. В Linux нужны системные кодеки.
 
 ## English
 
-First standalone beta prepared for publication. Blood 0.0.28 image library with native codecs, ICC conversion, resampling, GIF playback and SilverFast RGB+IR scan access.
+Image library for Blood 0.0.28. Blood now reads RGB JPEG ICC segments and reassembles them by sequence number, including out-of-order chunks. Unusual headers retain the libjpeg fallback. Little CMS performs the color conversion.
 
-Choose one OS and CPU target. Use x86-64 when uncertain. The x86-64-v3 build requires CPU and OS support. Each archive includes bloodimage.h. Keep the Windows DLLs together. Linux requires system codecs. ABI 1 may change during beta.
+Choose one archive for your OS. Use x86-64 when unsure about x86-64-v3 support. Each archive includes bloodimage.h for ABI 1. Keep the Windows DLLs together. Linux uses system codecs.

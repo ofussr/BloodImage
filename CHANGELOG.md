@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.0
+
+- First stable standalone release. Same decoder logic as RC.1. ABI 1 and generated header unchanged from beta.7.
+
+## 0.1.0-rc.1
+
+- Read RGB JPEG ICC segments directly in Blood. Preserve native compatibility for other component layouts and inconsistent headers.
+- Test reordered APP2 fragments, invalid numbering, truncated headers and untagged RGB. Keep dynamic ABI 1.
+
 ## 0.1.0-beta.7
 
 - Add standalone builds, header checks and four manual CI jobs for Linux and Windows.
